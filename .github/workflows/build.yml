@@ -1,0 +1,67 @@
+name: 三平台自动构建 (Windows / macOS M1 / Linux)
+
+# 手动点 Run workflow 触发，或往 main 分支推送代码时自动触发
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    # Windows 运行器默认编码不支持中文输出，统一强制 UTF-8
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: "Linux (4核16G)"
+            artifact: BatchRenameTool-Linux
+            args: "--onefile"
+            pkg: dist/BatchRenameTool
+          - os: windows-latest
+            label: "Windows (4核16G)"
+            artifact: BatchRenameTool-Windows
+            args: "--onefile --windowed"
+            pkg: dist/BatchRenameTool.exe
+          - os: macos-latest
+            label: "macOS M1 (3核7G)"
+            artifact: BatchRenameTool-macOS-M1
+            args: "--onefile --windowed"
+            pkg: dist/BatchRenameTool-macOS.zip
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装打包工具
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: 运行核心逻辑单元测试
+        run: python -m unittest -v test_rename_core.py
+
+      - name: 编译打包
+        run: python -m PyInstaller ${{ matrix.args }} --name BatchRenameTool app.py
+
+      - name: macOS 应用打包为 zip
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/BatchRenameTool.app dist/BatchRenameTool-macOS.zip
+
+      - name: 上传产物到 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.pkg }}
+          if-no-files-found: error
+          retention-days: 7
