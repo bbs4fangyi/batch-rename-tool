@@ -1,10 +1,21 @@
-name: 三平台自动构建 (Windows / macOS M1 / Linux)
+name: 三平台自动构建与发布 (Windows / macOS M1 / Linux)
 
-# 手动点 Run workflow 触发，或往 main 分支推送代码时自动触发
 on:
+  # 手动触发：填版本号就发布到 Releases，留空只出临时 Artifacts
   workflow_dispatch:
+    inputs:
+      version:
+        description: "要发布的版本号（如 v1.0.0）。填了自动发布 Release；留空只出临时包"
+        required: false
+        default: ""
   push:
     branches: [main]
+    tags:
+      - "v*"
+
+# 允许工作流自动创建 Release（使用 GitHub 自带令牌，无需用户配置密钥）
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -28,7 +39,7 @@ jobs:
             artifact: BatchRenameTool-Windows
             args: "--onefile --windowed"
             pkg: dist/BatchRenameTool.exe
-          - os: macos-latest
+          - os: macos-15
             label: "macOS M1 (3核7G)"
             artifact: BatchRenameTool-macOS-M1
             args: "--onefile --windowed"
@@ -65,3 +76,41 @@ jobs:
           path: ${{ matrix.pkg }}
           if-no-files-found: error
           retention-days: 7
+
+  # 三平台全部成功后，发布正式版到 Releases 页面（永久固定下载链接）
+  release:
+    name: 发布正式版 Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || inputs.version != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载三平台构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 整理带版本号的安装包
+        run: |
+          set -euo pipefail
+          VER="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}"
+          echo "RELEASE_VER=$VER" >> "$GITHUB_ENV"
+          mkdir -p release
+          cp artifacts/BatchRenameTool-Windows/BatchRenameTool.exe "release/BatchRenameTool-${VER}-Windows.exe"
+          cp artifacts/BatchRenameTool-macOS-M1/BatchRenameTool-macOS.zip "release/BatchRenameTool-${VER}-macOS-M1.zip"
+          tar -czf "release/BatchRenameTool-${VER}-Linux.tar.gz" -C artifacts/BatchRenameTool-Linux BatchRenameTool
+          ls -lh release
+
+      - name: 创建 Release 并上传安装包
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="$RELEASE_VER"
+          cat > notes.md <<EOF
+          批量文件重命名小工具（纯本地运行，不联网），三平台安装包：
+
+          - **Windows 10/11**：下载 \`BatchRenameTool-${TAG}-Windows.exe\`，双击直接运行
+          - **苹果电脑（M1 芯片）**：下载 \`BatchRenameTool-${TAG}-macOS-M1.zip\`，解压后右键 → 打开（首次打开）或拖到「应用程序」
+          - **Linux（x86_64）**：下载 \`BatchRenameTool-${TAG}-Linux.tar.gz\`，解压后执行 \`chmod +x BatchRenameTool && ./BatchRenameTool\`
+          EOF
+          gh release create "$TAG" release/* --title "批量重命名小工具 $TAG" --notes-file notes.md || \
+            gh release upload "$TAG" release/* --clobber
