@@ -9,7 +9,9 @@ on:
         required: false
         default: ""
   push:
-    branches: [main]
+    branches:
+      - main
+      - "release/v*"   # 推送 release/vX 分支也会自动发布对应版本
     tags:
       - "v*"
 
@@ -81,7 +83,7 @@ jobs:
   release:
     name: 发布正式版 Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/') || inputs.version != ''
+    if: startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/v') || inputs.version != ''
     runs-on: ubuntu-latest
     steps:
       - name: 下载三平台构建产物
@@ -92,7 +94,8 @@ jobs:
       - name: 整理带版本号的安装包
         run: |
           set -euo pipefail
-          VER="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}"
+          VER="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (startsWith(github.ref, 'refs/heads/release/') && github.ref_name || inputs.version) }}"
+          VER="${VER#release/}"
           echo "RELEASE_VER=$VER" >> "$GITHUB_ENV"
           mkdir -p release
           cp artifacts/BatchRenameTool-Windows/BatchRenameTool.exe "release/BatchRenameTool-${VER}-Windows.exe"
